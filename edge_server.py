@@ -8,20 +8,25 @@ import random
 CPU_load = 50
 server_running = False
 port = 0
-
-def receiveOneFrame(socket):
-    buffer = b""
-    while True:
-        data = socket.recv(1024)
+    
+def receiveOneFrame(socket, buffer=None):
+    if buffer is None:
+        buffer = b""
         
-        # The other side has closed its sending side or closed the socket gracefully
+    while True:
+        try:
+            data = socket.recv(1)
+        except TimeoutError:
+            return "", buffer
+        
+        # The other side has closed its sending side or closed the socket
         if not data:
-            return None
+            return None, buffer
             
-        buffer += data
+        buffer += data 
         if b"\n" in buffer:
             message , buffer =  buffer.split(b"\n", 1)
-            return message.decode()  
+            return message.decode(), buffer 
 
 def sum(x, y):
     return x + y
@@ -32,8 +37,9 @@ def multiply(x, y):
 def handleClient(socket, addr):
     task_queue = queue.Queue()
     
+    buffer = b""
     while server_running:
-        request = receiveOneFrame(socket)
+        request, buffer = receiveOneFrame(socket, buffer)
         
         if request is None:
             print(f"{addr} Disconnected")
@@ -80,3 +86,27 @@ threading.Thread(target=startServer, daemon=True).start()
 
 input("Press Enter to Stop...")
 server_running = False
+
+
+'''
+def recv_exact(sock, size):
+    data = bytearray()
+
+    while len(data) < size:
+        chunk = sock.recv(size - len(data))
+
+        if not chunk:
+            raise ConnectionError("Connection closed")
+
+        data.extend(chunk)
+
+    return bytes(data)
+
+
+def receive_message(sock):
+    header = recv_exact(sock, 4)
+
+    message_length = int.from_bytes(header, "big")
+
+    return recv_exact(sock, message_length)
+'''
