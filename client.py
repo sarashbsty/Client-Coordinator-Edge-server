@@ -32,12 +32,16 @@ def EnterRequest(socket):
 def receiver(socket):
     buffer = b""
     while True:
-    responce, buffer = receiveOneFrame(socket, buffer)
-    if responce is None:
-        print("\nServer Disconneted...")
-        return
-    else:
-        print(f"Responce: {responce}")
+        responce, buffer = receiveOneFrame(socket, buffer)
+        if responce is None:
+            print("\nServer Disconneted...")
+            return
+            
+        if responce == "":
+            continue
+            
+        else:
+            print(f"Responce: {responce}")
  
 os.system("cls")
  
