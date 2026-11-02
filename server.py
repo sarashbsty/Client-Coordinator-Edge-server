@@ -12,7 +12,7 @@ server_running = False
 port = 0
 logs = deque(maxlen=6)
 client_lock = threading.Lock()
-server_lock = threading.Lock()
+edge_lock = threading.Lock()
 
 def main():
     global server_running, port, edge_server, logs
@@ -44,16 +44,16 @@ def main():
             
             case 2:
                 try:
-                    host_port = input("Enter ip_port Address: ")
-                    ip, port = host_port.split(':',1)
+                    edge_host_port = input("Enter ip_port Address: ")
+                    edge_ip, edge_port = edge_host_port.split(':',1)
                     
                     edge_socket = sock.socket(sock.AF_INET, sock.SOCK_STREAM)
                     edge_socket.settimeout(5)
-                    edge_socket.connect((ip , int(port)))
+                    edge_socket.connect((edge_ip , int(edge_port)))
                         
-                    with server_lock:
-                        edge_server.append((edge_socket, host_port))
-                    logs.append(f"[{host_port}] Connected")
+                    with edge_lock:
+                        edge_server.append((edge_socket, edge_host_port))
+                    logs.append(f"[{edge_host_port}] Connected")
                         
                 except Exception as exc:
                     print(f"{exc}...", end="")
@@ -75,93 +75,94 @@ def main():
                 print("Exiting....")
                 break
                 
-# returns one complete decoded message    
-def receiveOneFrame(socket):
-    buffer = b""
+# returns one complete decoded message and buffer    
+def receiveOneFrame(socket, buffer=None):
+    if buffer is None:
+        buffer = b""
+        
     while True:
         try:
-            data = socket.recv(1024)
+            data = socket.recv(1)
         except TimeoutError:
-            return ""
+            return "", buffer
         
         # The other side has closed its sending side or closed the socket
         if not data:
-            return None
+            return None, buffer
             
         buffer += data 
         if b"\n" in buffer:
             message , buffer =  buffer.split(b"\n", 1)
-            return message.decode()             
+            return message.decode(), buffer             
         
-def doTask(edge_socket, edge_addr, request):
+def offloadTask(edge_socket, edge_addr, client_socket, request):
     try:
         edge_socket.sendall(f"{request}\n".encode())
-        responce = receiveOneFrame(edge_socket)
-        logs.append(f"{edge_addr} Responded: {responce}")
-        
-    except ValueError:
-        try:
-            edge_socket.sendall("Incorrect Data Arrived\n".encode())            
-        except OSError:
-            pass
-        finally:
-            logs.append(f"Incorrect Data Given by edge server: {edge_addr}")
-        
+        responce, _ = receiveOneFrame(edge_socket)
+                    
+        if responce is None:
+            raise ConnectionResetError("socket closed by Remote Host")
+            
+        else:
+            logs.append(f"[{edge_addr}] Responded \"{responce}\"")
+
     except OSError as exc:
-        with server_lock:
+        responce = "Edge Server Error"
+        logs.append(f"{exc} [{edge_addr}]")
+
+        with edge_lock:
             if (edge_socket, edge_addr) in edge_server:
-                edge_server.remove((edge_socket, edge_addr))
-        logs.append(f"{exc}")
+                edge_server.remove((edge_socket, edge_addr))        
+    
+    finally:
+        if responce:
+            try:
+                client_socket.sendall(f"{responce}\n".encode())
+            except Exception:
+                pass
                 
 def handleClient(client_socket, client_addr):
     global clients, logs
     
     client_addr = f"{client_addr[0]}:{client_addr[1]}"
     logs.append(f"({client_addr}) Connected")
-    client_socket.settimeout(1)
+    client_socket.settimeout(3)
     
     with client_lock:
         clients.append((client_socket , client_addr))
         
     try:
+        client_buffer = b""
         while server_running:
             
             #unblocks after 1 sec and returns "" if no bytes arrived 
-            request = receiveOneFrame(client_socket)           
-            
+            request, client_buffer = receiveOneFrame(client_socket, client_buffer)           
             if request is None:
                 break            
-            
             elif request == "":
                 continue
                 
             logs.append(f"({client_addr}) Requested \"{request}\"")
             
             #handleTask
-            with server_lock:
-                edge_socket, edge_addr = random.choice(edge_server)
+            with edge_lock:
+                if len(edge_server):
+                    edge_socket, edge_addr = random.choice(edge_server)
+                    offload = True
+                else:
+                    offload = False
             
-            edge_socket.sendall(f"{request}\n".encode())
-            responce = receiveOneFrame(edge_socket)
-                        
-            if responce is None:
-                client_socket.sendall("No responce from Edge Server\n".encode())
-                logs.append(f"Edge Server {edge_addr} didnot Respond..")
-                #then, need to remove the edge server
-            
-            elif responce == '':
-                continue
+            if offload:
+                offloadTask(edge_socket, edge_addr, client_socket, request)
                 
             else:
-                logs.append(f"[{edge_addr}] Responded \"{responce}\"")
-                client_socket.sendall(f"{responce}\n".encode())
-                
-    except ValueError:
-        try:
-            client_socket.sendall("Incorrect Data Arrived\n".encode())
-        except OSError:
-            pass
-        logs.append(f"Incorrect Data Given by client: {client_addr}")
+                try:
+                    responce = eval(request.strip())
+                except Exception as e:
+                    responce = e
+                finally:
+                    logs.append(f"Responded: {responce}")
+                    client_socket.sendall(f"{responce}\n".encode())
             
     except OSError as exc:
         logs.append(f"{exc}")
