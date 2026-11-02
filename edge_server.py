@@ -33,6 +33,9 @@ def sum(x, y):
 
 def multiply(x, y):
     return x * y
+
+def substract(x, y):
+    return x - y
     
 def handleClient(socket, addr):
     task_queue = queue.Queue()
