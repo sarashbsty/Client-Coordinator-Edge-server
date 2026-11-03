@@ -7,8 +7,8 @@ from collections import deque
 import queue
 
 #Shared Variables
-clients = []
-edge_server = []
+clients = {}
+edge_servers = {}
 server_running = False
 port = 0
 logs = deque(maxlen=6)
@@ -44,10 +44,13 @@ def receiveOneFrame(socket, buffer=None):
 def multiplexer():
     while True:
         with edge_lock:
-            while not edge_server:
+            while not edge_servers:
                 edge_lock.wait()
             
-        for edge_socket, edge_addr in edge_server:
+        for edge_addr in list(edge_servers):
+            edge_socket = edge_servers.get(edge_addr)
+            if edge_socket is None:
+                continue
             id, request = request_buff.get()
             try:
                 edge_socket.sendall(f"{id},{request}\n".encode())
@@ -58,7 +61,9 @@ def multiplexer():
 def demultiplexer():
     while True:
         client_addr, payload = responce_buff.get()
-        client_socket = next((item[0] for item in clients if item[1] == client_addr), None)
+        with client_lock:
+            client_socket = clients.get(client_addr)
+            
         if client_socket is None:
             logs.append(f"{client_addr} doesnot Exist")
         else:
@@ -69,14 +74,13 @@ def demultiplexer():
                 logs.append(f"Demultiplexing failed on ({client_addr})")
                         
 def handleClient(client_socket, client_addr):
-    global clients, logs
     
     client_addr = f"{client_addr[0]}:{client_addr[1]}"
     logs.append(f"({client_addr}) Connected")
     client_socket.settimeout(3)
     
     with client_lock:
-        clients.append((client_socket , client_addr))
+        clients[client_addr] = client_socket
         
     try:
         client_buffer = b""
@@ -94,11 +98,11 @@ def handleClient(client_socket, client_addr):
             #handleTask
             offload = False
             with edge_lock:
-                if len(edge_server):
+                if edge_servers:
                     offload = True
              
             if offload:
-                request_buff.put((client_addr, request))
+                request_buff.put((client_addr, request.strip()))
                 
             else:
                 try:
@@ -116,12 +120,11 @@ def handleClient(client_socket, client_addr):
         client_socket.close()
         logs.append(f"({client_addr}) Disconnected")
         with client_lock:
-            if (client_socket , client_addr) in clients:
-                clients.remove((client_socket , client_addr))
+            clients.pop(client_addr, None)
 
 def handleEdgeServer(edge_socket, edge_addr):    
     with edge_lock:
-        edge_server.append((edge_socket, edge_addr))
+        edge_servers[edge_addr] = edge_socket
         edge_lock.notify()
         
     logs.append(f"[{edge_addr}] Connected")
@@ -138,9 +141,9 @@ def handleEdgeServer(edge_socket, edge_addr):
                 continue
                 
             else:
-                client_addr, payload = responce.split(",", 1)
-                responce_buff.put((client_addr, payload))
-                logs.append(f"[{edge_addr}] Responded \"{(client_addr, payload)}\"")
+                id, payload = responce.split(",", 1)
+                responce_buff.put((id, payload))
+                logs.append(f"[{edge_addr}] Responded \"{(id, payload)}\"")
             
     except Exception as e:
         logs.append(f"{e} [{edge_addr}]")
@@ -148,11 +151,10 @@ def handleEdgeServer(edge_socket, edge_addr):
     finally:
         logs.append(f"Disconnected [{edge_addr}]")
         with edge_lock:
-            if (edge_socket, edge_addr) in edge_server:
-                edge_server.remove((edge_socket, edge_addr)) 
+            edge_servers.pop(edge_addr, None)
             
 def startServer():
-    global logs, server_running
+    global server_running
     
     listen_socket = sock.socket(sock.AF_INET, sock.SOCK_STREAM)
     listen_socket.bind(("0.0.0.0" , port))
@@ -187,8 +189,8 @@ def showStatus():
             f"Status:       {'Running' if server_running else 'Stopped'}",
             F"IP:           {sock.gethostbyname(sock.gethostname()) if server_running else "NULL"}",
             f"Port:         {port if server_running else "NULL"}",
-            f"Clients:      {[tup[1] for tup in clients]}",
-            f"Edge Server:  {[tup[1] for tup in edge_server]}",
+            f"Clients:      {list(clients)}",
+            f"Edge Server:  {list(edge_servers)}",
             "",
             *list(logs)
         ]
@@ -203,7 +205,7 @@ def showStatus():
         print("\033[u", end="", flush=True)
 
 def main():
-    global server_running, port, edge_server, logs
+    global server_running, port
     
     os.system("cls")
     threading.Thread(target=showStatus, daemon=True).start() 
