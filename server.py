@@ -4,6 +4,7 @@ import os
 import time
 import random
 from collections import deque
+import queue
 
 #Shared Variables
 clients = []
@@ -11,69 +12,14 @@ edge_server = []
 server_running = False
 port = 0
 logs = deque(maxlen=6)
-client_lock = threading.Lock()
-edge_lock = threading.Lock()
 
-def main():
-    global server_running, port, edge_server, logs
-    
-    os.system("cls")
-    threading.Thread(target=showStatus, daemon=True).start() 
-    
-    while True:
-        # sets cursor to line 13, col 1 and then clears everything from here till bottom
-        print("\033[16;1H\033[J", end="") 
-        print("========= SERVER CONTROL =========")
-        print("1. Start Server")
-        print("2. Add Edge Server")
-        print("3. Stop Server")
-        print("4. Clear Logs")
-        print("0. exit")
-        choice = int(input("Enter Choice: "))
-        while choice < 0 or choice > 4:
-            choice = int(input("Wrong Choice Given, Enter again: "))
-        
-        match choice:
-            case 1:     
-                if server_running:
-                    print("'----Server is already Running...")
-                    time.sleep(1)
-                else:
-                    port = int(input("'----On which port? "))
-                    threading.Thread(target=startServer, daemon=True).start()
-            
-            case 2:
-                try:
-                    edge_host_port = input("Enter ip_port Address: ")
-                    edge_ip, edge_port = edge_host_port.split(':',1)
-                    
-                    edge_socket = sock.socket(sock.AF_INET, sock.SOCK_STREAM)
-                    edge_socket.settimeout(5)
-                    edge_socket.connect((edge_ip , int(edge_port)))
-                        
-                    with edge_lock:
-                        edge_server.append((edge_socket, edge_host_port))
-                    logs.append(f"[{edge_host_port}] Connected")
-                        
-                except Exception as exc:
-                    print(f"{exc}...", end="")
-                    input()
-                     
-            case 3:
-                if server_running:
-                    server_running = False
-                else:
-                    print("'----Server is already Stopped")
-                    time.sleep(1)
-            
-            case 4:
-                logs.clear()
-                        
-            case 0: 
-                if server_running:
-                    server_running = False
-                print("Exiting....")
-                break
+#shared Buffers
+request_buff = queue.Queue()
+responce_buff = queue.Queue()
+
+#locks
+client_lock = threading.Lock()
+edge_lock = threading.Condition()
                 
 # returns one complete decoded message and buffer    
 def receiveOneFrame(socket, buffer=None):
@@ -94,33 +40,34 @@ def receiveOneFrame(socket, buffer=None):
         if b"\n" in buffer:
             message , buffer =  buffer.split(b"\n", 1)
             return message.decode(), buffer             
-        
-def offloadTask(edge_socket, edge_addr, client_socket, request):
-    try:
-        edge_socket.sendall(f"{request}\n".encode())
-        responce, _ = receiveOneFrame(edge_socket)
-                    
-        if responce is None:
-            raise ConnectionResetError("socket closed by Remote Host")
-            
-        else:
-            logs.append(f"[{edge_addr}] Responded \"{responce}\"")
 
-    except OSError as exc:
-        responce = "Edge Server Error"
-        logs.append(f"{exc} [{edge_addr}]")
-
+def multiplexer():
+    while True:
         with edge_lock:
-            if (edge_socket, edge_addr) in edge_server:
-                edge_server.remove((edge_socket, edge_addr))        
-    
-    finally:
-        if responce:
+            while not edge_server:
+                edge_lock.wait()
+            
+        for edge_socket, edge_addr in edge_server:
+            id, request = request_buff.get()
             try:
-                client_socket.sendall(f"{responce}\n".encode())
-            except Exception:
-                pass
-                
+                edge_socket.sendall(f"{id},{request}\n".encode())
+
+            except OSError:
+                logs.append(f"Multiplexing Failed on [{edge_addr}]")      
+        
+def demultiplexer():
+    while True:
+        client_addr, payload = responce_buff.get()
+        client_socket = next((item[0] for item in clients if item[1] == client_addr), None)
+        if client_socket is None:
+            logs.append(f"{client_addr} doesnot Exist")
+        else:
+            try:
+                client_socket.sendall(f"{payload}\n".encode())
+                responce_buff.task_done()
+            except OSError:
+                logs.append(f"Demultiplexing failed on ({client_addr})")
+                        
 def handleClient(client_socket, client_addr):
     global clients, logs
     
@@ -145,15 +92,13 @@ def handleClient(client_socket, client_addr):
             logs.append(f"({client_addr}) Requested \"{request}\"")
             
             #handleTask
+            offload = False
             with edge_lock:
                 if len(edge_server):
-                    edge_socket, edge_addr = random.choice(edge_server)
                     offload = True
-                else:
-                    offload = False
-            
+             
             if offload:
-                offloadTask(edge_socket, edge_addr, client_socket, request)
+                request_buff.put((client_addr, request))
                 
             else:
                 try:
@@ -162,10 +107,10 @@ def handleClient(client_socket, client_addr):
                     responce = e
                 finally:
                     logs.append(f"Responded: {responce}")
-                    client_socket.sendall(f"{responce}\n".encode())
+                    client_socket.sendall(f"{responce}\n".encode())                    
             
     except OSError as exc:
-        logs.append(f"{exc}")
+        logs.append(f"{exc} ({client_addr})")
             
     finally:
         client_socket.close()
@@ -173,7 +118,39 @@ def handleClient(client_socket, client_addr):
         with client_lock:
             if (client_socket , client_addr) in clients:
                 clients.remove((client_socket , client_addr))
+
+def handleEdgeServer(edge_socket, edge_addr):    
+    with edge_lock:
+        edge_server.append((edge_socket, edge_addr))
+        edge_lock.notify()
+        
+    logs.append(f"[{edge_addr}] Connected")
     
+    try:
+        buffer = b""
+        while server_running:
+            responce, buffer = receiveOneFrame(edge_socket, buffer)
+            
+            if responce is None:
+                raise ConnectionResetError("socket closed by Remote Host")
+                
+            elif responce == "":
+                continue
+                
+            else:
+                client_addr, payload = responce.split(",", 1)
+                responce_buff.put((client_addr, payload))
+                logs.append(f"[{edge_addr}] Responded \"{(client_addr, payload)}\"")
+            
+    except Exception as e:
+        logs.append(f"{e} [{edge_addr}]")
+    
+    finally:
+        logs.append(f"Disconnected [{edge_addr}]")
+        with edge_lock:
+            if (edge_socket, edge_addr) in edge_server:
+                edge_server.remove((edge_socket, edge_addr)) 
+            
 def startServer():
     global logs, server_running
     
@@ -224,6 +201,68 @@ def showStatus():
 
         # Restore the menu/input cursor position
         print("\033[u", end="", flush=True)
+
+def main():
+    global server_running, port, edge_server, logs
+    
+    os.system("cls")
+    threading.Thread(target=showStatus, daemon=True).start() 
+    threading.Thread(target=multiplexer, daemon=True).start()
+    threading.Thread(target=demultiplexer, daemon=True).start()
+    
+    
+    while True:
+        # sets cursor to line 13, col 1 and then clears everything from here till bottom
+        print("\033[16;1H\033[J", end="") 
+        print("========= SERVER CONTROL =========")
+        print("1. Start Server")
+        print("2. Add Edge Server")
+        print("3. Stop Server")
+        print("4. Clear Logs")
+        print("0. exit")
+        choice = int(input("Enter Choice: "))
+        while choice < 0 or choice > 4:
+            choice = int(input("Wrong Choice Given, Enter again: "))
+        
+        match choice:
+            case 1:     
+                if server_running:
+                    print("'----Server is already Running...")
+                    time.sleep(1)
+                else:
+                    port = int(input("'----On which port? "))
+                    threading.Thread(target=startServer, daemon=True).start()
+            
+            case 2:
+                try:
+                    if not server_running:
+                        raise Exception("Start Server First...")
+                    edge_host_port = input("Enter ip_port Address: ")
+                    edge_ip, edge_port = edge_host_port.split(':',1)
+                    edge_socket = sock.socket(sock.AF_INET, sock.SOCK_STREAM)
+                    edge_socket.settimeout(1)
+                    edge_socket.connect((edge_ip , int(edge_port)))
+                    threading.Thread(target=handleEdgeServer, args=(edge_socket, edge_host_port), daemon=True).start()
+       
+                except Exception as exc:
+                    print(f"{exc}...", end="")
+                    input()
+                     
+            case 3:
+                if server_running:
+                    server_running = False
+                else:
+                    print("'----Server is already Stopped")
+                    time.sleep(1)
+            
+            case 4:
+                logs.clear()
+                        
+            case 0: 
+                if server_running:
+                    server_running = False
+                print("Exiting....")
+                break
 
 if __name__ == "__main__":
     main()
