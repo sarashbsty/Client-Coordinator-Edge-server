@@ -2,7 +2,6 @@ import socket as sock
 import threading
 import os
 import time
-import random
 from collections import deque
 import queue
 
@@ -16,10 +15,20 @@ logs = deque(maxlen=6)
 #shared Buffers
 request_buff = queue.Queue()
 responce_buff = queue.Queue()
+task_buff = queue.Queue()
 
 #locks
 client_lock = threading.Lock()
 edge_lock = threading.Condition()
+
+def sum(x, y):
+    return x + y
+
+def multiply(x, y):
+    return x * y
+
+def substract(x, y):
+    return x - y
                 
 # returns one complete decoded message and buffer    
 def receiveOneFrame(socket, buffer=None):
@@ -41,24 +50,28 @@ def receiveOneFrame(socket, buffer=None):
             message , buffer =  buffer.split(b"\n", 1)
             return message.decode(), buffer             
 
-def multiplexer():
+def dispatch_requests():
+    server_selector = -1
     while True:
-        with edge_lock:
-            while not edge_servers:
-                edge_lock.wait()
-            
-        for edge_addr in list(edge_servers):
-            edge_socket = edge_servers.get(edge_addr)
-            if edge_socket is None:
-                continue
-            id, request = request_buff.get()
-            try:
-                edge_socket.sendall(f"{id},{request}\n".encode())
-
-            except OSError:
-                logs.append(f"Multiplexing Failed on [{edge_addr}]")      
+        id, request = request_buff.get()
         
-def demultiplexer():
+        with edge_lock:
+            if not edge_servers:
+                task_buff.put((id, request))
+                continue
+                
+            servers = list(edge_servers.items())
+            server_selector = (server_selector + 1) % len(servers)
+            edge_addr, edge_socket = servers[server_selector]
+
+        if edge_socket is None:
+            continue
+        try:
+            edge_socket.sendall(f"{id},{request}\n".encode())
+        except OSError:
+            logs.append(f"Failed to dispatch request to [{edge_addr}]")
+    
+def route_responses():
     while True:
         client_addr, payload = responce_buff.get()
         with client_lock:
@@ -71,48 +84,36 @@ def demultiplexer():
                 client_socket.sendall(f"{payload}\n".encode())
                 responce_buff.task_done()
             except OSError:
-                logs.append(f"Demultiplexing failed on ({client_addr})")
+                logs.append(f"Failed to route to ({client_addr})")
+
+def task_processor():
+    while True:
+        id, task = task_buff.get()
+        try:
+            payload = eval(task)
+        except Exception as e:
+            payload = e
+        responce_buff.put((id, payload))
+        logs.append(f"Task Processor Responded: ({id, payload})")
                         
-def handleClient(client_socket, client_addr):
-    
-    client_addr = f"{client_addr[0]}:{client_addr[1]}"
-    logs.append(f"({client_addr}) Connected")
-    client_socket.settimeout(3)
-    
+def handleClient(client_socket, client_addr):   
     with client_lock:
         clients[client_addr] = client_socket
         
+    logs.append(f"({client_addr}) Connected")
+    
     try:
-        client_buffer = b""
+        buffer = b""
         while server_running:
-            
-            #unblocks after 1 sec and returns "" if no bytes arrived 
-            request, client_buffer = receiveOneFrame(client_socket, client_buffer)           
+            request, buffer = receiveOneFrame(client_socket, buffer)           
             if request is None:
                 break            
             elif request == "":
                 continue
-                
-            logs.append(f"({client_addr}) Requested \"{request}\"")
-            
-            #handleTask
-            offload = False
-            with edge_lock:
-                if edge_servers:
-                    offload = True
-             
-            if offload:
+            else:     
+                logs.append(f"({client_addr}) Requested \"{request}\"")
                 request_buff.put((client_addr, request.strip()))
-                
-            else:
-                try:
-                    responce = eval(request.strip())
-                except Exception as e:
-                    responce = e
-                finally:
-                    logs.append(f"Responded: {responce}")
-                    client_socket.sendall(f"{responce}\n".encode())                    
-            
+                        
     except OSError as exc:
         logs.append(f"{exc} ({client_addr})")
             
@@ -125,21 +126,17 @@ def handleClient(client_socket, client_addr):
 def handleEdgeServer(edge_socket, edge_addr):    
     with edge_lock:
         edge_servers[edge_addr] = edge_socket
-        edge_lock.notify()
         
     logs.append(f"[{edge_addr}] Connected")
     
     try:
         buffer = b""
         while server_running:
-            responce, buffer = receiveOneFrame(edge_socket, buffer)
-            
+            responce, buffer = receiveOneFrame(edge_socket, buffer)            
             if responce is None:
-                raise ConnectionResetError("socket closed by Remote Host")
-                
+                break                
             elif responce == "":
-                continue
-                
+                continue                
             else:
                 id, payload = responce.split(",", 1)
                 responce_buff.put((id, payload))
@@ -149,6 +146,7 @@ def handleEdgeServer(edge_socket, edge_addr):
         logs.append(f"{e} [{edge_addr}]")
     
     finally:
+        edge_socket.close()
         logs.append(f"Disconnected [{edge_addr}]")
         with edge_lock:
             edge_servers.pop(edge_addr, None)
@@ -166,6 +164,8 @@ def startServer():
     while server_running:
         try:          
             client_socket, client_addr = listen_socket.accept()
+            client_socket.settimeout(1)
+            client_addr = f"{client_addr[0]}:{client_addr[1]}"
             threading.Thread(target=handleClient , args=(client_socket , client_addr) , daemon=True).start()
             
         except OSError:
@@ -209,8 +209,9 @@ def main():
     
     os.system("cls")
     threading.Thread(target=showStatus, daemon=True).start() 
-    threading.Thread(target=multiplexer, daemon=True).start()
-    threading.Thread(target=demultiplexer, daemon=True).start()
+    threading.Thread(target=dispatch_requests, daemon=True).start()
+    threading.Thread(target=route_responses, daemon=True).start()
+    threading.Thread(target=task_processor, daemon = True).start()
     
     
     while True:
