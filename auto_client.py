@@ -27,30 +27,30 @@ def receiveOneFrame(socket, buffer=None):
 
 def autoRequest(socket):
     commands = ["sum", "multiply", "substract"]
+    buffer = b""
     while server_connected:
         x = random.randint(0,100)
         y = random.randint(0,100)
         command = "".join([random.choice(commands) , f"({x},{y})"])
         
         data = f"{command}\n"
-        socket.sendall(data.encode())
         print(command)
-        time.sleep(1)            
-        
-def receiver(socket):
-    buffer = b""
-    while server_connected:
+        socket.sendall(data.encode())
+
         responce, buffer = receiveOneFrame(socket, buffer)
         if responce is None:
             print("\nServer Disconneted...")
             return
         
         if responce == "":
+            print("Request Timeout\n")
             continue
         
         else:
-            print(f"Responce: {responce}")
- 
+            print(f"Responce: {responce}\n")
+   
+        time.sleep(1.5)            
+         
 os.system("cls")
  
 ip_port = input("Enter IP Port address: ")
@@ -58,12 +58,12 @@ server_addr = ip_port.split(":",1)
 server_addr = (server_addr[0], int(server_addr[1]))
 
 client_socket = sock.socket(sock.AF_INET, sock.SOCK_STREAM)
+client_socket.settimeout(3)
 client_socket.connect(server_addr)
 
 server_connected = True
 
-threading.Thread(target=autoRequest, args=(client_socket,), daemon=True).start()
-receiver(client_socket)
+autoRequest(client_socket)
 
 server_connected = False
     
