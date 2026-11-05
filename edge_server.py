@@ -42,23 +42,23 @@ def handleClient(socket, addr):
     
     buffer = b""
     while server_running:
-        request, buffer = receiveOneFrame(socket, buffer)
-        
+        request, buffer = receiveOneFrame(socket, buffer)        
         if request is None:
             print(f"{addr} Disconnected")
-            
+            break            
         elif request == "":
             continue
-        
         else:
+            id, request = request.split("," , 1)
+            
             print(f"{addr}: {request}")
             try:
                 randomNo = random.uniform(0.3, 3.0)
-                responce = eval(request.strip(), time.sleep(randomNo))
-                socket.sendall(f"{responce}\n".encode())
+                responce = eval(request.strip())
+                socket.sendall(f"{id},{responce}\n".encode())
                 
             except Exception as exc:
-                socket.sendall(f"{exc}\n".encode())
+                socket.sendall(f"{id},{exc}\n".encode())
    
     socket.close()
 
