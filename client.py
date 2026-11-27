@@ -2,6 +2,14 @@ import socket as sock
 import time
 import os
 import threading
+import subprocess
+
+
+def get_active_interface_IP():
+    ip = subprocess.check_output(
+        ["hostname", "-I"], text=True
+    ).strip().split()[0]
+    return ip
 
 def receiveOneFrame(socket, buffer=None):
     if buffer is None:
@@ -43,9 +51,10 @@ def receiver(socket):
         else:
             print(f"Responce: {responce}")
  
-os.system("cls")
- 
-ip_port = input("Enter IP Port address: ")
+print("\033[2J\033[H" , end="")
+print(f"My IP addr: {get_active_interface_IP()}")
+
+ip_port = input("Enter Server IP Port address: ")
 server_addr = ip_port.split(":",1)
 server_addr = (server_addr[0], int(server_addr[1]))
 
