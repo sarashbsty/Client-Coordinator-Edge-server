@@ -5,7 +5,6 @@ import os
 import time
 import random
 
-CPU_load = 50
 server_running = False
 port = 0
     
