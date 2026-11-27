@@ -81,35 +81,19 @@ def startServer():
     
     listen_socket.close()
     print("Server listening Socket closed")
-       
-os.system("cls")
 
-port = int(input("Enter Port Number: "))
-threading.Thread(target=startServer, daemon=True).start()
+def main():
+    global port
+    
+    print("\033[2J\033[H" , end="")
 
-input("Press Enter to Stop...")
-server_running = False
+    port = int(input("Enter Port Number: "))
+    threading.Thread(target=startServer, daemon=True).start()
 
+    input("Press Enter to Stop...")
+    server_running = False
 
-'''
-def recv_exact(sock, size):
-    data = bytearray()
-
-    while len(data) < size:
-        chunk = sock.recv(size - len(data))
-
-        if not chunk:
-            raise ConnectionError("Connection closed")
-
-        data.extend(chunk)
-
-    return bytes(data)
+if __name__ == "__main__":
+    main()
 
 
-def receive_message(sock):
-    header = recv_exact(sock, 4)
-
-    message_length = int.from_bytes(header, "big")
-
-    return recv_exact(sock, message_length)
-'''
