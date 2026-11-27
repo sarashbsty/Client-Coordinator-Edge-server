@@ -217,7 +217,7 @@ def main():
     
     IP = get_active_interface_IP()
     
-    os.system("cls")
+    print("\033[2J\033[H" , end="") #clear screen and set cursor to line1, col1
     threading.Thread(target=showStatus, daemon=True).start() 
     threading.Thread(target=dispatch_requests, daemon=True).start()
     threading.Thread(target=route_responses, daemon=True).start()
