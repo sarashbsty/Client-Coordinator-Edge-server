@@ -4,6 +4,7 @@ import os
 import time
 from collections import deque
 import queue
+import subprocess
 
 #Shared Variables
 clients = {}
@@ -11,6 +12,7 @@ edge_servers = {}
 server_running = False
 port = 0
 logs = deque(maxlen=6)
+IP = ""
 
 #shared Buffers
 request_buff = queue.Queue()
@@ -187,7 +189,7 @@ def showStatus():
         lines = [
             "========== SERVER STATUS ==========",
             f"Status:       {'Running' if server_running else 'Stopped'}",
-            F"IP:           {sock.gethostbyname(sock.gethostname()) if server_running else "NULL"}",
+            F"IP:           {IP if server_running else "NULL"}",
             f"Port:         {port if server_running else "NULL"}",
             f"Clients:      {list(clients)}",
             f"Edge Server:  {list(edge_servers)}",
@@ -204,16 +206,23 @@ def showStatus():
         # Restore the menu/input cursor position
         print("\033[u", end="", flush=True)
 
+def get_active_interface_IP():
+    ip = subprocess.check_output(
+        ["hostname", "-I"], text=True
+    ).strip().split()[0]
+    return ip
+
 def main():
-    global server_running, port
+    global server_running, port, IP
+    
+    IP = get_active_interface_IP()
     
     os.system("cls")
     threading.Thread(target=showStatus, daemon=True).start() 
     threading.Thread(target=dispatch_requests, daemon=True).start()
     threading.Thread(target=route_responses, daemon=True).start()
     threading.Thread(target=task_processor, daemon = True).start()
-    
-    
+       
     while True:
         # sets cursor to line 13, col 1 and then clears everything from here till bottom
         print("\033[16;1H\033[J", end="") 
