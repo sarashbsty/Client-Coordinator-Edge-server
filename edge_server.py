@@ -4,9 +4,17 @@ import threading
 import os
 import time
 import random
+import subprocess
+
 
 server_running = False
 port = 0
+
+def get_active_interface_IP():
+    ip = subprocess.check_output(
+        ["hostname", "-I"], text=True
+    ).strip().split()[0]
+    return ip
     
 def receiveOneFrame(socket, buffer=None):
     if buffer is None:
@@ -38,6 +46,8 @@ def substract(x, y):
     
 def handleClient(socket, addr):
     task_queue = queue.Queue()
+    
+    print(f"{addr} Connected")
     
     buffer = b""
     while server_running:
@@ -85,8 +95,9 @@ def main():
     global port
     
     print("\033[2J\033[H" , end="")
-
+    print("My IP Addr: ", get_active_interface_IP())
     port = int(input("Enter Port Number: "))
+    
     threading.Thread(target=startServer, daemon=True).start()
 
     input("Press Enter to Stop...")
