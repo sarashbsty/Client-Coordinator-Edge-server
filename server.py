@@ -21,7 +21,7 @@ task_buff = queue.Queue()
 
 #locks
 client_lock = threading.Lock()
-edge_lock = threading.Condition()
+edge_lock = threading.Lock()
 
 def sum(x, y):
     return x + y
@@ -274,6 +274,7 @@ def main():
                 if server_running:
                     server_running = False
                 print("Exiting....")
+                time.sleep(1)
                 break
 
 if __name__ == "__main__":
