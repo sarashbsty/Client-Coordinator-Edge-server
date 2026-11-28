@@ -1,4 +1,4 @@
-import socket as sock
+import socket
 import threading
 import os
 import time
@@ -156,7 +156,7 @@ def handleEdgeServer(edge_socket, edge_addr):
 def startServer():
     global server_running
     
-    listen_socket = sock.socket(sock.AF_INET, sock.SOCK_STREAM)
+    listen_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     listen_socket.bind(("0.0.0.0" , port))
     listen_socket.listen()
     listen_socket.settimeout(0.3)
@@ -251,7 +251,7 @@ def main():
                         raise Exception("Start Server First...")
                     edge_host_port = input("Enter ip_port Address: ")
                     edge_ip, edge_port = edge_host_port.split(':',1)
-                    edge_socket = sock.socket(sock.AF_INET, sock.SOCK_STREAM)
+                    edge_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
                     edge_socket.settimeout(1)
                     edge_socket.connect((edge_ip , int(edge_port)))
                     threading.Thread(target=handleEdgeServer, args=(edge_socket, edge_host_port), daemon=True).start()
