@@ -1,3 +1,5 @@
+#This project use "\n" as the delimiter to indicate a complete message.
+
 import socket
 import threading
 import os
@@ -17,7 +19,7 @@ IP = ""
 #shared Buffers
 request_buff = queue.Queue()
 responce_buff = queue.Queue()
-task_buff = queue.Queue()
+task_processor_queue = queue.Queue()
 
 #locks
 client_lock = threading.Lock()
@@ -32,8 +34,7 @@ def multiply(x, y):
 def substract(x, y):
     return x - y
                 
-# returns one complete decoded message and buffer    
-def receiveOneFrame(socket, buffer=None):
+def receiveOneFrame(socket, buffer=None):   # returns one complete decoded message and buffer
     if buffer is None:
         buffer = b""
         
@@ -52,28 +53,32 @@ def receiveOneFrame(socket, buffer=None):
             message , buffer =  buffer.split(b"\n", 1)
             return message.decode(), buffer             
 
-def dispatch_requests():
+def dispatch_requests():  #Distributes request to internal task processors and edge_servers
     server_selector = -1
     while True:
         id, request = request_buff.get()
-        
-        with edge_lock:
-            if not edge_servers:
-                task_buff.put((id, request))
-                continue
-                
-            servers = list(edge_servers.items())
-            server_selector = (server_selector + 1) % len(servers)
-            edge_addr, edge_socket = servers[server_selector]
 
-        if edge_socket is None:
+        if "sum" in request or "substract" in request: #send low cost processing to internal task processor
+            task_processor_queue.put((id, request))
             continue
+
+        with edge_lock:
+            servers = list(edge_servers.items())
+            
+        if not servers:    #forward all request to task_processo() when no edge_server available
+            task_processor_queue.put((id, request))
+            continue
+                
+        server_selector = (server_selector + 1) % len(servers)
+        edge_addr, edge_socket = servers[server_selector]
+
         try:
             edge_socket.sendall(f"{id},{request}\n".encode())
         except OSError:
-            logs.append(f"Failed to dispatch request to [{edge_addr}]")
+            logs.append(f"Failed to dispatch request to [{edge_addr}]. Reverting to Task processor..")
+            task_processor_queue.put((id, request))
     
-def route_responses():
+def route_responses():   #send responces to respective clients
     while True:
         client_addr, payload = responce_buff.get()
         with client_lock:
@@ -84,13 +89,12 @@ def route_responses():
         else:
             try:
                 client_socket.sendall(f"{payload}\n".encode())
-                responce_buff.task_done()
             except OSError:
                 logs.append(f"Failed to route to ({client_addr})")
 
-def task_processor():
+def task_processor():   #Internal task processing unit
     while True:
-        id, task = task_buff.get()
+        id, task = task_processor_queue.get()
         try:
             payload = eval(task)
         except Exception as e:
@@ -98,7 +102,7 @@ def task_processor():
         responce_buff.put((id, payload))
         logs.append(f"Task Processor Responded: ({id, payload})")
                         
-def handleClient(client_socket, client_addr):   
+def handleClient(client_socket, client_addr):   #receives client's request and put into request buffer
     with client_lock:
         clients[client_addr] = client_socket
         
@@ -125,7 +129,7 @@ def handleClient(client_socket, client_addr):
         with client_lock:
             clients.pop(client_addr, None)
 
-def handleEdgeServer(edge_socket, edge_addr):    
+def handleEdgeServer(edge_socket, edge_addr):   #receives edge_server's responce and put into responce buffer
     with edge_lock:
         edge_servers[edge_addr] = edge_socket
         
@@ -166,7 +170,7 @@ def startServer():
     while server_running:
         try:          
             client_socket, client_addr = listen_socket.accept()
-            client_socket.settimeout(1)
+            client_socket.settimeout(0.3)
             client_addr = f"{client_addr[0]}:{client_addr[1]}"
             threading.Thread(target=handleClient , args=(client_socket , client_addr) , daemon=True).start()
             
