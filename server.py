@@ -7,6 +7,7 @@ import time
 from collections import deque
 import queue
 import subprocess
+from my_functions import * #import functions like sum, multiply...
 
 #Shared Variables
 clients = {}
@@ -24,15 +25,6 @@ task_processor_queue = queue.Queue()
 #locks
 client_lock = threading.Lock()
 edge_lock = threading.Lock()
-
-def sum(x, y):
-    return x + y
-
-def multiply(x, y):
-    return x * y
-
-def substract(x, y):
-    return x - y
                 
 def receiveOneFrame(socket, buffer=None):   # returns one complete decoded message and buffer
     if buffer is None:
