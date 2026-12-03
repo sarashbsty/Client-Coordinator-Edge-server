@@ -3,6 +3,7 @@ import threading
 import subprocess
 import time
 from collections import deque
+from my_functions import *
 
 logSize = 12
 logs = deque(maxlen=logSize)
@@ -34,15 +35,6 @@ def receiveOneFrame(socket, buffer=None):
         if b"\n" in buffer:
             message , buffer =  buffer.split(b"\n", 1)
             return message.decode(), buffer 
-
-def sum(x, y):
-    return x + y
-
-def multiply(x, y):
-    return x * y
-
-def substract(x, y):
-    return x - y
     
 def handleClient(socket, addr):
     with client_lock:
