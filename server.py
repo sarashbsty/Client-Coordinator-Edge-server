@@ -50,7 +50,7 @@ def dispatch_requests():  #Distributes request to internal task processors and e
     while True:
         id, request = request_buff.get()
 
-        if "sum" in request or "substract" in request: #send low cost processing to internal task processor
+        if "sum" in request or "subtract" in request: #send low cost processing to internal task processor
             task_processor_queue.put((id, request))
             continue
 
